@@ -512,8 +512,48 @@
   gap: 4px;
 }
 
+fieldset.modelField {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-inline-size: 0;
+}
+
 .modelFieldLabel {
   color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.reasoningOptions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-height: 32px;
+  align-items: center;
+}
+
+.reasoningOption {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  line-height: 20px;
+  cursor: pointer;
+}
+
+.reasoningOption input {
+  margin: 0;
+  accent-color: var(--dsw-alias-brand-primary);
+}
+
+.reasoningOption input:disabled {
+  cursor: default;
+}
+
+.reasoningHint {
+  color: var(--dsw-alias-label-dimmed);
   font-size: 12px;
   line-height: 18px;
 }

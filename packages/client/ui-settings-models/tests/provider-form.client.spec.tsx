@@ -31,6 +31,7 @@ const PiAiConfig = Schema.object({
       name: Schema.string(),
       contextWindow: Schema.number(),
       maxTokens: Schema.number(),
+      reasoningEfforts: Schema.union([Schema.const(false), Schema.dict(Schema.union([Schema.string(), Schema.const(null)]), Schema.union(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']))]),
     })),
     reasoning: Schema.union(['off', 'high']),
   })),
@@ -706,6 +707,41 @@ describe('hand-declared providers', () => {
       expectedRevision: 7,
     })
     expect(set).toHaveBeenCalledWith({ ref: 'ACME_GATEWAY_API_KEY', value: 'gw-key' })
+  })
+
+  it('writes multiple available reasoning levels into the model profile', async () => {
+    const { mutate, onClose } = mountCard()
+
+    fireEvent.change(screen.getByLabelText(en.customRoute), { target: { value: 'acme' } })
+    fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'https://acme.test/v1' } })
+    fireEvent.click(screen.getByRole('button', { name: en.addModel }))
+    fireEvent.change(screen.getByLabelText(`${en.modelId} 1`), { target: { value: 'reasoner' } })
+    expandModel(1)
+    fireEvent.click(screen.getByLabelText(en.reasoning_high))
+    fireEvent.click(screen.getByLabelText(en.reasoning_low))
+    fireEvent.click(screen.getByText(en.create))
+
+    await waitFor(() => { expect(onClose).toHaveBeenCalledWith(true) })
+    expect(firstMutate(mutate).ops[0]?.value).toMatchObject({
+      models: [{ id: 'reasoner', reasoningEfforts: { high: 'high', low: 'low' } }],
+    })
+  })
+
+  it('uses the non-reasoning form when only off is selected', async () => {
+    const { mutate, onClose } = mountCard()
+
+    fireEvent.change(screen.getByLabelText(en.customRoute), { target: { value: 'acme' } })
+    fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'https://acme.test/v1' } })
+    fireEvent.click(screen.getByRole('button', { name: en.addModel }))
+    fireEvent.change(screen.getByLabelText(`${en.modelId} 1`), { target: { value: 'reasoner' } })
+    expandModel(1)
+    fireEvent.click(screen.getByLabelText(en.reasoning_off))
+    fireEvent.click(screen.getByText(en.create))
+
+    await waitFor(() => { expect(onClose).toHaveBeenCalledWith(true) })
+    expect(firstMutate(mutate).ops[0]?.value).toMatchObject({
+      models: [{ id: 'reasoner', reasoningEfforts: false }],
+    })
   })
 
   it('scopes each card to fields a provider can actually own', async () => {

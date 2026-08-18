@@ -44,6 +44,37 @@ function numberOf(model: ModelDraft, key: string): number | undefined {
   return typeof value === 'number' ? value : undefined
 }
 
+/** pi-ai reasoning levels supported by custom model profiles. */
+const REASONING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
+type ReasoningLevel = typeof REASONING_LEVELS[number]
+
+/** The levels a model explicitly offers; an empty list means inherit. */
+function reasoningLevelsOf(model: ModelDraft): readonly ReasoningLevel[] {
+  const efforts = model['reasoningEfforts']
+  if (efforts === false) return ['off']
+  if (typeof efforts !== 'object' || efforts === null || Array.isArray(efforts)) return []
+  return REASONING_LEVELS.filter(level => Object.prototype.hasOwnProperty.call(efforts, level))
+}
+
+/** Convert checked levels to the adapter's wire-value map. */
+function reasoningEffortsOf(
+  levels: readonly ReasoningLevel[],
+  previous: unknown,
+): false | Record<string, string | null> | undefined {
+  if (levels.length === 0) return undefined
+  // pi-ai rejects a dict containing only off; false is its explicit
+  // non-reasoning form, and reasoningLevelsOf(false) round-trips to Off.
+  if (levels.length === 1 && levels[0] === 'off') return false
+  const previousEfforts = typeof previous === 'object' && previous !== null && !Array.isArray(previous)
+    ? previous as Record<string, unknown>
+    : {}
+  return Object.fromEntries(levels.map((level) => {
+    if (level === 'off') return [level, null]
+    const inherited = previousEfforts[level]
+    return [level, typeof inherited === 'string' && inherited.length > 0 ? inherited : level]
+  }))
+}
+
 /** What an interrogation needs, taken from the live form. */
 export interface ProbeTarget {
   /** Settings namespace whose adapter family answers. */
@@ -210,7 +241,7 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
     })
   }
 
-  const patch = (index: number, next: Record<string, string | number | undefined>): void => {
+  const patch = (index: number, next: Record<string, unknown>): void => {
     onChange(models.map((model, at) => {
       if (at !== index) return model
       // Rebuilt rather than spread over: an emptied optional field has to leave
@@ -391,6 +422,31 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
           {expanded.has(index)
             ? (
               <div className={styles['modelAdvanced']}>
+                <fieldset className={styles['modelField']}>
+                  <legend className={styles['modelFieldLabel']}>{t('modelReasoning')}</legend>
+                  <div className={styles['reasoningOptions']} role="group" aria-label={`${t('modelReasoning')} ${index + 1}`}>
+                    {REASONING_LEVELS.map((level) => {
+                      const checked = reasoningLevelsOf(model).includes(level)
+                      return (
+                        <label className={styles['reasoningOption']} key={level}>
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            aria-label={t(`reasoning_${level}`)}
+                            disabled={disabled}
+                            onChange={(event) => {
+                              const current = reasoningLevelsOf(model)
+                              const next = event.target.checked ? [...current, level] : current.filter(candidate => candidate !== level)
+                              patch(index, { reasoningEfforts: reasoningEffortsOf(next, model['reasoningEfforts']) })
+                            }}
+                          />
+                          <span>{t(`reasoning_${level}` as keyof typeof en)}</span>
+                        </label>
+                      )
+                    })}
+                    {reasoningLevelsOf(model).length === 0 && <span className={styles['reasoningHint']}>{t('modelReasoningInherit')}</span>}
+                  </div>
+                </fieldset>
                 <label className={styles['modelField']}>
                   <span className={styles['modelFieldLabel']}>{t('modelContextWindow')}</span>
                   <input
