@@ -183,30 +183,21 @@ function Protect-PrivateDirectory([string]$Path, [switch]$Recursive) {
     [Security.Principal.SecurityIdentifier]::new('S-1-5-18'),
     [Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
   )
-  $acl = Get-Acl -LiteralPath $fullPath
-  $acl.SetAccessRuleProtection($true, $false)
-  foreach ($rule in @($acl.Access)) { $acl.RemoveAccessRuleSpecific($rule) }
-  $inheritance = [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
-  foreach ($sid in $allowedSids) {
-    $rule = [Security.AccessControl.FileSystemAccessRule]::new(
-      $sid,
-      [Security.AccessControl.FileSystemRights]::FullControl,
-      $inheritance,
-      [Security.AccessControl.PropagationFlags]::None,
-      [Security.AccessControl.AccessControlType]::Allow
-    )
-    $acl.AddAccessRule($rule) | Out-Null
-  }
-  Set-Acl -LiteralPath $fullPath -AclObject $acl
-
   if ($Recursive) {
     $links = @(Get-ReparsePoints $fullPath)
     if ($links.Count -gt 0) { throw "Private directory tree contains a reparse point: $($links[0].FullName)" }
-    foreach ($child in Get-ChildItem -LiteralPath $fullPath -Force) {
-      & icacls.exe $child.FullName /reset /T /C /Q | Out-Null
-      if ($LASTEXITCODE -ne 0) { throw "Failed to reset inherited ACLs below $($child.FullName): icacls exit $LASTEXITCODE" }
-    }
   }
+
+  $grantArgs = @(
+    "*$($currentSid.Value):(OI)(CI)F",
+    '*S-1-5-18:(OI)(CI)F',
+    '*S-1-5-32-544:(OI)(CI)F'
+  )
+  $icaclsArgs = @($fullPath, '/inheritance:r', '/grant:r') + $grantArgs
+  if ($Recursive) { $icaclsArgs += @('/T') }
+  $icaclsArgs += @('/C', '/Q')
+  & icacls.exe @icaclsArgs | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "Failed to apply private ACLs below $fullPath: icacls exit $LASTEXITCODE" }
 
   $allowedValues = @($allowedSids | ForEach-Object { $_.Value })
   $verifyPaths = @($fullPath)

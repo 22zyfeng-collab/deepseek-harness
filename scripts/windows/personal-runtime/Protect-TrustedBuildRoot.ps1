@@ -21,20 +21,6 @@ $allowedSids = @(
   [Security.Principal.SecurityIdentifier]::new('S-1-5-18'),
   [Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
 )
-$acl = Get-Acl -LiteralPath $fullPath
-$acl.SetAccessRuleProtection($true, $false)
-foreach ($rule in @($acl.Access)) { $acl.RemoveAccessRuleSpecific($rule) }
-$inheritance = [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
-foreach ($sid in $allowedSids) {
-  $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
-    $sid,
-    [Security.AccessControl.FileSystemRights]::FullControl,
-    $inheritance,
-    [Security.AccessControl.PropagationFlags]::None,
-    [Security.AccessControl.AccessControlType]::Allow
-  )) | Out-Null
-}
-Set-Acl -LiteralPath $fullPath -AclObject $acl
 
 $reparse = @(Get-ChildItem -LiteralPath $fullPath -Force -Recurse -ErrorAction SilentlyContinue |
   Where-Object { ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 })
