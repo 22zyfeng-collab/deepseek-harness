@@ -527,7 +527,15 @@ function assertInstallRoot(installRoot: string): void {
   if (!isAbsolute(installRoot)) throw new Error('personal-web-runtime: install root must be absolute')
   const repoRelation = relative(repoRoot, installRoot)
   const installRelation = relative(installRoot, repoRoot)
-  if (repoRelation === '' || !repoRelation.startsWith(`..${sep}`) || !installRelation.startsWith(`..${sep}`)) {
+  const trustedBuildRoot = process.env.DSH_TRUSTED_BUILD_ROOT
+  const isTrustedCheckout = trustedBuildRoot !== undefined && resolve(trustedBuildRoot) === repoRoot
+  const isTrustedCheckoutUnderInstallRoot = isTrustedCheckout &&
+    installRelation.startsWith(`.trusted-build${sep}`) &&
+    repoRelation.startsWith(`..${sep}`)
+  const isOrdinaryExternalInstallRoot = repoRelation !== '' &&
+    repoRelation.startsWith(`..${sep}`) &&
+    installRelation.startsWith(`..${sep}`)
+  if (!isTrustedCheckoutUnderInstallRoot && !isOrdinaryExternalInstallRoot) {
     throw new Error(`personal-web-runtime: install root must be outside the repository: ${installRoot}`)
   }
 }

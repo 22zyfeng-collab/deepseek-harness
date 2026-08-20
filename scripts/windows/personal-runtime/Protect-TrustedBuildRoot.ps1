@@ -36,20 +36,18 @@ $grantArgs = @(
 & icacls.exe $fullPath /inheritance:r /grant:r @grantArgs /T /C /Q | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "Failed to apply protected ACLs below $fullPath (icacls exit $LASTEXITCODE)" }
 
-# icacls /T does not descend into Windows Hidden directories such as .git.
-# Apply the same DACL to those descendants explicitly so the trust root does
-# not leave a writable hidden object behind.
-$hiddenItems = @(Get-ChildItem -LiteralPath $fullPath -Force -Recurse |
-  Where-Object { ($_.Attributes -band [IO.FileAttributes]::Hidden) -ne 0 })
-foreach ($hidden in $hiddenItems) {
-  foreach ($target in @($hidden) + @(Get-ChildItem -LiteralPath $hidden.FullName -Force -Recurse)) {
-    $targetRights = if (($target.Attributes -band [IO.FileAttributes]::Directory) -ne 0) { '(OI)(CI)F' } else { 'F' }
-    $systemGrant = "*S-1-5-18:$targetRights"
-    $administratorsGrant = "*S-1-5-32-544:$targetRights"
-    & icacls.exe $target.FullName /inheritance:r /grant:r "*$($currentSid.Value):$targetRights" /grant $systemGrant /grant $administratorsGrant /C /Q | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "Failed to apply protected ACL to hidden path $($target.FullName) (icacls exit $LASTEXITCODE)" }
-  }
-}
+# With an inheritance-only grant, files that already have a protected empty
+# DACL (notably a fresh Git checkout's dotfiles) remain inaccessible. Apply a
+# direct FullControl grant to every existing item while the tree is still free
+# of package-manager junctions. This also makes later cleanup reliable without
+# recursively traversing untrusted reparse points.
+$directGrantArgs = @(
+  "*$($currentSid.Value):F",
+  '*S-1-5-18:F',
+  '*S-1-5-32-544:F'
+)
+& icacls.exe $fullPath /grant:r @directGrantArgs /T /C /Q | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "Failed to apply direct protected ACLs below $fullPath (icacls exit $LASTEXITCODE)" }
 
 $allowedValues = @($allowedSids | ForEach-Object { $_.Value })
 foreach ($item in @(Get-ChildItem -LiteralPath $fullPath -Force -Recurse) + @($rootItem)) {
