@@ -4,6 +4,7 @@ name: Release (Python)
 # and validates the complete release without registry credentials. Publication
 # is accepted only from a manual run on the matching python-v* tag when the
 # private publisher-repository identity and public-PyPI switch are configured.
+# Forks skip the release entry and publication jobs.
 on:
   workflow_dispatch:
     inputs:
@@ -27,7 +28,7 @@ concurrency:
 jobs:
   build:
     name: Build four wheels
-    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'python-release-dry-run'
+    if: github.repository == 'deepseek-ai/deepseek-harness' && (github.event_name == 'workflow_dispatch' || github.event.label.name == 'python-release-dry-run')
     uses: ./.github/workflows/build-exe-for-python-sdk.yml
     with:
       targets: node24-linux-x64,node24-linux-arm64,node24-macos-arm64
@@ -35,6 +36,7 @@ jobs:
 
   python-compat:
     name: Python ${{ matrix.python }} / installed SDK
+    if: github.repository == 'deepseek-ai/deepseek-harness'
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -75,6 +77,7 @@ jobs:
 
   validate:
     name: Validate release candidate
+    if: github.repository == 'deepseek-ai/deepseek-harness'
     needs: [build, python-compat]
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -180,7 +183,7 @@ jobs:
 
   publish-runtime:
     name: Publish runtime wheels to public PyPI
-    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    if: github.repository == 'deepseek-ai/deepseek-harness' && github.event_name == 'workflow_dispatch' && inputs.publish
     needs: validate
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -215,7 +218,7 @@ jobs:
   # to overwrite the runtime release.
   publish-sdk:
     name: Publish SDK wheel to public PyPI
-    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    if: github.repository == 'deepseek-ai/deepseek-harness' && github.event_name == 'workflow_dispatch' && inputs.publish
     needs: [validate, publish-runtime]
     runs-on: ubuntu-latest
     timeout-minutes: 10

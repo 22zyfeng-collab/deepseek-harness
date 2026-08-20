@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-07-30-web-config-plane.md
-2026-07-30-web-config-plane.md: 1511af6eb99d333766e8fd73fb6b54c09bbe77e4
-2026-07-30-web-config-plane.zh.md: 01be4e70ddc91468652910f6daa53b17c344087c
+2026-07-30-web-config-plane.md: bdc15ee0f38f751f1c6737b3c4f790a44d218aaf
+2026-07-30-web-config-plane.zh.md: 52d192c952444c43724a611dc89104e9f1e4ef16

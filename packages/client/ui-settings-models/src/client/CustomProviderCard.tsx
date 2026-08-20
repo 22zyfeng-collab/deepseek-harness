@@ -28,6 +28,7 @@ import { EditorFooter } from './EditorFooter.tsx'
 import { validateDeepSeekModels } from './DeepSeekModelsEditor.tsx'
 import { ModelListEditor } from './ModelListEditor.tsx'
 import type { ModelDraft } from './ModelListEditor.tsx'
+import { validateReasoningEfforts } from './reasoning.ts'
 import { deriveKeyRef, messageOf } from './store.ts'
 import type { en } from './locales.ts'
 import styles from './ModelsSection.module.css'
@@ -51,6 +52,8 @@ export interface CustomProviderCardProps {
   taken: readonly string[]
   /** Wire protocols the adapter can serve, in the order it reports them. */
   protocols: readonly string[]
+  /** Ordered reasoning level ids read from the adapter's Settings schema. */
+  reasoningLevels: readonly string[]
   /**
    * Revision of the `llm-pi-ai` user section this card opened at, sent with
    * the create so a route another tab declared meanwhile is a refusal rather
@@ -100,7 +103,7 @@ export function CustomProviderCard(props: CustomProviderCardProps): ReactNode {
   // Rows are checked by the same per-row validator the editor cards use, so a
   // bad row is named by its position here too. Capacities have route-level
   // fallbacks; what a route cannot default is at least one model.
-  const modelFailure = validateDeepSeekModels(models)
+  const modelFailure = validateDeepSeekModels(models) ?? validateReasoningEfforts(models)
   const keyFailure = apiKeyFailure(keyDraft)
   // The typed key with paste whitespace removed. A blank field yields an empty
   // string, which the create path reads as "no key supplied" — a route may
@@ -129,6 +132,11 @@ export function CustomProviderCard(props: CustomProviderCardProps): ReactNode {
 
   /** Perform the create, returning a failure message or undefined. */
   const createOnce = async (): Promise<string | undefined> => {
+    const invalidModel = validateDeepSeekModels(models) ?? validateReasoningEfforts(models)
+    /* v8 ignore next 3 -- the disabled submit button enforces the same validation */
+    if (invalidModel !== undefined) {
+      return `${t('model')} ${String(invalidModel.index + 1)}: ${t(invalidModel.key)}`
+    }
     const keyRef = deriveKeyRef(route)
     const storesKey = keyValue.length > 0
     if (!committed) {
@@ -266,6 +274,7 @@ export function CustomProviderCard(props: CustomProviderCardProps): ReactNode {
       <ModelListEditor
         models={models}
         onChange={setModels}
+        reasoningLevels={props.reasoningLevels}
         probe={{
           settingsNs: NS,
           baseURL,

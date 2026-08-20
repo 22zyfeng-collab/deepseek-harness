@@ -214,6 +214,45 @@ describe('model list editing', () => {
     })
   })
 
+  it('preserves a non-identity reasoning mapping while levels are added and removed', async () => {
+    const { mutate } = await mountSection({
+      providers: {
+        openai: {
+          models: [{ id: 'reasoner', reasoningEfforts: { high: 'high', max: 'ultra' } }],
+        },
+      },
+    })
+    openEditor('openai')
+    expandModel(1)
+
+    expect(screen.getByLabelText<HTMLInputElement>(en.modelReasoningCustom).checked).toBe(true)
+    fireEvent.click(screen.getByText(en.modelReasoningMapping))
+    expect(screen.getByLabelText<HTMLInputElement>(`${en.reasoning_max} ${en.modelReasoningApiValue}`).value)
+      .toBe('ultra')
+    fireEvent.click(screen.getByLabelText(en.reasoning_max))
+    fireEvent.click(screen.getByLabelText(en.reasoning_max))
+    expect(screen.getByLabelText<HTMLInputElement>(`${en.reasoning_max} ${en.modelReasoningApiValue}`).value)
+      .toBe('ultra')
+    fireEvent.click(screen.getByLabelText(en.modelReasoningDisabled))
+    fireEvent.click(screen.getByLabelText(en.modelReasoningCustom))
+    fireEvent.click(screen.getByText(en.modelReasoningMapping))
+    expect(screen.getByLabelText<HTMLInputElement>(`${en.reasoning_max} ${en.modelReasoningApiValue}`).value)
+      .toBe('ultra')
+    fireEvent.click(screen.getByLabelText(en.reasoning_high))
+    fireEvent.click(screen.getByLabelText(en.reasoning_off))
+    fireEvent.change(screen.getByLabelText(`${en.reasoning_off} ${en.modelReasoningApiValue}`), {
+      target: { value: 'none' },
+    })
+    fireEvent.click(screen.getByText(en.apply))
+
+    await waitFor(() => { expect(mutate).toHaveBeenCalled() })
+    expect(firstMutate(mutate).ops).toEqual([{
+      op: 'set',
+      path: ['providers', 'openai', 'models'],
+      value: [{ id: 'reasoner', reasoningEfforts: { max: 'ultra', off: 'none' } }],
+    }])
+  })
+
   it('names a duplicate model id in the edit flow too', async () => {
     const { mutate } = await mountSection({
       providers: { openai: { baseURL: 'https://proxy.example/v1', models: [{ id: 'dup' }] } },
@@ -537,7 +576,9 @@ describe('endpoint interrogation', () => {
     const scripted = scriptedFace()
     render(
       <CustomProviderCard
-        taken={[]} protocols={PROTOCOLS} revision={7} api={scripted.face as never}
+        taken={[]} protocols={PROTOCOLS}
+        reasoningLevels={['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']}
+        revision={7} api={scripted.face as never}
         t={t} readOnly={false} onClose={vi.fn()}
       />,
     )
@@ -664,6 +705,7 @@ describe('hand-declared providers', () => {
       <CustomProviderCard
         taken={['openai']}
         protocols={PROTOCOLS}
+        reasoningLevels={['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']}
         revision={7}
         api={scripted.face as never}
         t={t}
@@ -709,7 +751,7 @@ describe('hand-declared providers', () => {
     expect(set).toHaveBeenCalledWith({ ref: 'ACME_GATEWAY_API_KEY', value: 'gw-key' })
   })
 
-  it('writes multiple available reasoning levels into the model profile', async () => {
+  it('writes identity and overridden API values into a custom reasoning map', async () => {
     const { mutate, onClose } = mountCard()
 
     fireEvent.change(screen.getByLabelText(en.customRoute), { target: { value: 'acme' } })
@@ -717,17 +759,31 @@ describe('hand-declared providers', () => {
     fireEvent.click(screen.getByRole('button', { name: en.addModel }))
     fireEvent.change(screen.getByLabelText(`${en.modelId} 1`), { target: { value: 'reasoner' } })
     expandModel(1)
+    fireEvent.click(screen.getByLabelText(en.modelReasoningCustom))
     fireEvent.click(screen.getByLabelText(en.reasoning_high))
-    fireEvent.click(screen.getByLabelText(en.reasoning_low))
+    fireEvent.click(screen.getByLabelText(en.reasoning_max))
+    fireEvent.click(screen.getByLabelText(en.reasoning_off))
+    fireEvent.click(screen.getByText(en.modelReasoningMapping))
+    expect(screen.getByLabelText<HTMLInputElement>(`${en.reasoning_high} ${en.modelReasoningApiValue}`).value)
+      .toBe('high')
+    fireEvent.change(screen.getByLabelText(`${en.reasoning_max} ${en.modelReasoningApiValue}`), {
+      target: { value: 'ultra' },
+    })
+    fireEvent.change(screen.getByLabelText(`${en.reasoning_off} ${en.modelReasoningApiValue}`), {
+      target: { value: 'none' },
+    })
     fireEvent.click(screen.getByText(en.create))
 
     await waitFor(() => { expect(onClose).toHaveBeenCalledWith(true) })
     expect(firstMutate(mutate).ops[0]?.value).toMatchObject({
-      models: [{ id: 'reasoner', reasoningEfforts: { high: 'high', low: 'low' } }],
+      models: [{
+        id: 'reasoner',
+        reasoningEfforts: { high: 'high', max: 'ultra', off: 'none' },
+      }],
     })
   })
 
-  it('uses the non-reasoning form when only off is selected', async () => {
+  it('writes the explicit non-reasoning mode as false', async () => {
     const { mutate, onClose } = mountCard()
 
     fireEvent.change(screen.getByLabelText(en.customRoute), { target: { value: 'acme' } })
@@ -735,13 +791,67 @@ describe('hand-declared providers', () => {
     fireEvent.click(screen.getByRole('button', { name: en.addModel }))
     fireEvent.change(screen.getByLabelText(`${en.modelId} 1`), { target: { value: 'reasoner' } })
     expandModel(1)
-    fireEvent.click(screen.getByLabelText(en.reasoning_off))
+    fireEvent.click(screen.getByLabelText(en.modelReasoningDisabled))
     fireEvent.click(screen.getByText(en.create))
 
     await waitFor(() => { expect(onClose).toHaveBeenCalledWith(true) })
     expect(firstMutate(mutate).ops[0]?.value).toMatchObject({
       models: [{ id: 'reasoner', reasoningEfforts: false }],
     })
+  })
+
+  it('blocks an empty or only-off custom map until a thinking level is selected', () => {
+    mountCard()
+
+    fireEvent.change(screen.getByLabelText(en.customRoute), { target: { value: 'acme' } })
+    fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'https://acme.test/v1' } })
+    fireEvent.click(screen.getByRole('button', { name: en.addModel }))
+    fireEvent.change(screen.getByLabelText(`${en.modelId} 1`), { target: { value: 'reasoner' } })
+    expandModel(1)
+    fireEvent.click(screen.getByLabelText(en.modelReasoningCustom))
+
+    expect(screen.getByText(en.modelReasoningNeedsThinkingLevel)).toBeTruthy()
+    expect(buttonNamed(en.create).disabled).toBe(true)
+    fireEvent.click(screen.getByLabelText(en.reasoning_off))
+    expect(screen.getByText(en.modelReasoningNeedsThinkingLevel)).toBeTruthy()
+    expect(buttonNamed(en.create).disabled).toBe(true)
+    fireEvent.click(screen.getByLabelText(en.reasoning_high))
+    expect(screen.queryByText(en.modelReasoningNeedsThinkingLevel)).toBeNull()
+    expect(buttonNamed(en.create).disabled).toBe(false)
+  })
+
+  it('blocks a blank API value for a selected non-off level', () => {
+    mountCard()
+
+    fireEvent.change(screen.getByLabelText(en.customRoute), { target: { value: 'acme' } })
+    fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'https://acme.test/v1' } })
+    fireEvent.click(screen.getByRole('button', { name: en.addModel }))
+    fireEvent.change(screen.getByLabelText(`${en.modelId} 1`), { target: { value: 'reasoner' } })
+    expandModel(1)
+    fireEvent.click(screen.getByLabelText(en.modelReasoningCustom))
+    fireEvent.click(screen.getByLabelText(en.reasoning_high))
+    fireEvent.click(screen.getByText(en.modelReasoningMapping))
+    fireEvent.change(screen.getByLabelText(`${en.reasoning_high} ${en.modelReasoningApiValue}`), {
+      target: { value: '' },
+    })
+
+    expect(screen.getByText(en.modelReasoningValueRequired)).toBeTruthy()
+    expect(buttonNamed(en.create).disabled).toBe(true)
+  })
+
+  it('renders schema order and shows a future level by its original id', () => {
+    mountCard({ reasoningLevels: ['max', 'turbo', 'off'] })
+
+    fireEvent.click(screen.getByRole('button', { name: en.addModel }))
+    expandModel(1)
+    fireEvent.click(screen.getByLabelText(en.modelReasoningCustom))
+
+    const group = screen.getByLabelText(`${en.modelReasoningLevels} 1`)
+    expect([...group.querySelectorAll('label')].map(label => label.textContent)).toEqual([
+      en.reasoning_max,
+      'turbo',
+      en.reasoning_off,
+    ])
   })
 
   it('scopes each card to fields a provider can actually own', async () => {

@@ -5,6 +5,8 @@ import { describe, expect, it } from 'vitest'
 
 const root = resolve(import.meta.dirname, '..')
 const runnerPrivatePnpmDestination = '${{ runner.temp }}/setup-pnpm'
+const officialRepositoryGuard = "github.repository == 'deepseek-ai/deepseek-harness'"
+const forkRepositoryGuard = "github.repository != 'deepseek-ai/deepseek-harness'"
 
 describe('CI workflow', () => {
   it('isolates every pnpm action setup destination per runner', () => {
@@ -70,6 +72,8 @@ describe('CI workflow', () => {
     expect(windowsNative['runs-on']).toContain('self-hosted')
     expect(windowsNative['runs-on']).toContain('dsh-win-ci')
     expect(windowsNative['runs-on']).toContain('dsh-windows-2025-16core')
+    expect(windowsNative['runs-on']).toContain(forkRepositoryGuard)
+    expect(windowsNative['runs-on']).toContain('windows-2025')
     expect(windowsNative.name).toBe('windows node 24 / native complete')
     expect(windowsNative.if).toBe("github.event_name == 'pull_request'")
     expect(windowsNative.env).toMatchObject({
@@ -85,7 +89,7 @@ describe('CI workflow', () => {
     expect(wineAptCache['runs-on']).toBe('ubuntu-latest')
 
     // serial-windows: master-only standby, self-hosted, non-blocking.
-    expect(serialWindows.if).toBe("github.event_name == 'push' && github.ref == 'refs/heads/master'")
+    expect(serialWindows.if).toBe(`${officialRepositoryGuard} && github.event_name == 'push' && github.ref == 'refs/heads/master'`)
     expect(serialWindows['runs-on']).toEqual(['self-hosted', 'dsh-win-ci', 'windows'])
     expect(serialWindows.name).toBe('serial / windows (self-hosted standby)')
 
@@ -102,10 +106,23 @@ describe('CI workflow', () => {
       expect(job['runs-on'], `${jobName} runs-on must use the Linux failover switch`).toContain('DSH_CI_FAILOVER_LINUX')
       expect(job['runs-on'], `${jobName} runs-on must not use the Windows failover switch`).not.toContain('DSH_CI_FAILOVER_WINDOWS')
       expect(job['runs-on']).toContain('vm-backup')
+      expect(job['runs-on']).toContain(forkRepositoryGuard)
+      expect(job['runs-on']).toContain('ubuntu-latest')
     }
     expect(aggregate['runs-on']).toContain('DSH_CI_FAILOVER_LINUX')
     expect(aggregate['runs-on']).not.toContain('DSH_CI_FAILOVER_WINDOWS')
     expect(aggregate['runs-on']).toContain('vm-backup')
+    expect(aggregate['runs-on']).toContain(forkRepositoryGuard)
+    expect(aggregate['runs-on']).toContain('ubuntu-latest')
+    expect(aggregate.needs).toEqual([
+      'node-24',
+      'node-24-coverage',
+      'node-24-consumers',
+      'node-compat',
+      'python-sdk',
+      'python-runtime',
+      'windows',
+    ])
   })
 
   it('exempts push from cancellation, so one master merge does not cancel the running drill', () => {
@@ -132,7 +149,7 @@ describe('CI workflow', () => {
       if (!isRecord(job)) throw new TypeError(`${name} must be defined`)
       expect(job.concurrency).toBeUndefined()
       // Both stay master-push-only; that is what makes the push carve-out safe.
-      expect(job.if).toBe("github.event_name == 'push' && github.ref == 'refs/heads/master'")
+      expect(job.if).toBe(`${officialRepositoryGuard} && github.event_name == 'push' && github.ref == 'refs/heads/master'`)
     }
 
     // What bounds the cost of exempting push: a master push may only carry the
@@ -146,8 +163,8 @@ describe('CI workflow', () => {
     const NOT_PUSH_REACHABLE = new Set([
       "github.event_name == 'pull_request'",
       "always() && github.event_name == 'pull_request'",
-      "github.event_name == 'workflow_dispatch' && inputs.suite == 'larger-runner-benchmark'",
-      "github.event_name == 'workflow_dispatch' && inputs.suite == 'consolidated-runner-benchmark'",
+      `${officialRepositoryGuard} && github.event_name == 'workflow_dispatch' && inputs.suite == 'larger-runner-benchmark'`,
+      `${officialRepositoryGuard} && github.event_name == 'workflow_dispatch' && inputs.suite == 'consolidated-runner-benchmark'`,
     ])
     const pushReachable = Object.entries(workflow.jobs)
       .filter(([, job]) => {
@@ -173,6 +190,49 @@ describe('CI workflow', () => {
       expect(job.strategy['max-parallel']).toBe(12)
       expect(job['timeout-minutes']).toBe(15)
     }
+  })
+
+  it('keeps fork pull requests on standard GitHub-hosted capacity', () => {
+    const workflow = loadWorkflow('.github/workflows/ci.yml')
+    const coverage = workflowJob(workflow, 'node-24-coverage')
+    const consumers = workflowJob(workflow, 'node-24-consumers')
+    const staticJob = workflowJob(workflow, 'node-24')
+    const windowsNative = workflowJob(workflow, 'windows-native')
+    const aggregate = workflowJob(workflow, 'all-checks-passed')
+    if (!Array.isArray(coverage.steps) || !Array.isArray(consumers.steps)) {
+      throw new TypeError('Fork-routable CI jobs must define steps')
+    }
+    const coverageSteps: unknown[] = coverage.steps
+    const consumerSteps: unknown[] = consumers.steps
+
+    expect(workflowJobEnv(staticJob, 'DSH_GATE_CONCURRENCY')).toContain(`${forkRepositoryGuard} && '2'`)
+    expect(workflowJobEnv(coverage, 'DSH_COVERAGE_MAX_WORKERS')).toContain(`${forkRepositoryGuard} && '2'`)
+    expect(workflowJobEnv(coverage, 'DSH_GATE_CONCURRENCY')).toContain(`${forkRepositoryGuard} && '2'`)
+    expect(workflowJobEnv(consumers, 'DSH_GATE_CONCURRENCY')).toContain(`${forkRepositoryGuard} && '2'`)
+    expect(workflowJobEnv(consumers, 'DSH_OXLINT_THREADS')).toContain(`${forkRepositoryGuard} && '2'`)
+    expect(workflowJobEnv(consumers, 'DSH_PUBLINT_CONCURRENCY')).toContain(`${forkRepositoryGuard} && '2'`)
+    expect(workflowJobEnv(consumers, 'DSH_SNAPSHOT_MAX_CONCURRENCY')).toContain(`${forkRepositoryGuard} && '4'`)
+    expect(workflowJobEnv(windowsNative, 'DSH_PUBLINT_CONCURRENCY')).toContain(`${forkRepositoryGuard} && '2'`)
+
+    for (const job of [coverage, consumers]) {
+      expect(String(job['runs-on']).replace(/\s+/g, ' ')).toContain(`${forkRepositoryGuard} && 'ubuntu-latest'`)
+    }
+    expect(String(windowsNative['runs-on']).replace(/\s+/g, ' ')).toContain(`${forkRepositoryGuard} && 'windows-2025'`)
+    expect(String(aggregate['runs-on']).replace(/\s+/g, ' ')).toContain(`${forkRepositoryGuard} && 'ubuntu-latest'`)
+
+    const hostedStepConditions = coverageSteps.concat(consumerSteps)
+      .filter(isRecord)
+      .filter(step => typeof step.if === 'string' && step.if.includes('DSH_CI_FAILOVER_LINUX !='))
+      .map(step => step.if)
+    expect(hostedStepConditions.length).toBeGreaterThan(0)
+    for (const condition of hostedStepConditions) {
+      expect(condition).toContain(forkRepositoryGuard)
+    }
+
+    const failoverChromium = consumerSteps
+      .filter(isRecord)
+      .find(step => step.name === 'Install Playwright Chromium on the failover VM')
+    expect(failoverChromium?.if).toContain(officialRepositoryGuard)
   })
 
   it('keeps supported LSP source under native Windows coverage', () => {
@@ -219,6 +279,7 @@ describe('E2B e2e workflow', () => {
       throw new TypeError('E2B e2e workflow must define the e2b job steps')
     }
 
+    expect(workflow.jobs.e2b.if).toBe(officialRepositoryGuard)
     const steps = workflow.jobs.e2b.steps.filter(isRecord)
     const preflight = steps.find(step => step.name === 'Preflight (require E2B API key)')
     const e2b = steps.find(step => step.name === 'E2B tests (live sandbox)')
@@ -235,6 +296,46 @@ describe('E2B e2e workflow', () => {
       },
     })
     expect(e2b?.run).toContain('packages/e2b/e2b/tests/composition.e2e.ts')
+  })
+})
+
+describe('Personal fork workflow policy', () => {
+  it('keeps every credential-bearing e2e job out of forks', () => {
+    const realApi = loadWorkflow('.github/workflows/e2e.yml')
+    const e2b = loadWorkflow('.github/workflows/e2b-e2e.yml')
+    const provider = loadWorkflow('.github/workflows/pi-ai-provider-e2e.yml')
+
+    expect(workflowJob(realApi, 'e2e').if).toContain(officialRepositoryGuard)
+    expect(workflowJob(e2b, 'e2b').if).toBe(officialRepositoryGuard)
+    expect(workflowJob(provider, 'e2e').if).toBe(officialRepositoryGuard)
+    if (!isRecord(realApi.on) || !Array.isArray(realApi.on.schedule)) {
+      throw new TypeError('Real API e2e workflow must retain its upstream schedule')
+    }
+    expect(realApi.on.schedule).toEqual([{ cron: '17 0 * * *' }])
+  })
+
+  it('guards npm and Python release entry points with the official repository identity', () => {
+    const guardedJobs = [
+      ['.github/workflows/release.yml', 'pack'],
+      ['.github/workflows/release.yml', 'publish'],
+      ['.github/workflows/release-vendor.yml', 'pack'],
+      ['.github/workflows/release-vendor.yml', 'publish'],
+      ['.github/workflows/landlock-run-release.yml', 'matrix'],
+      ['.github/workflows/landlock-run-release.yml', 'build-prebuilds'],
+      ['.github/workflows/landlock-run-release.yml', 'pack'],
+      ['.github/workflows/landlock-run-release.yml', 'publish'],
+      ['.github/workflows/python-release.yml', 'build'],
+      ['.github/workflows/python-release.yml', 'python-compat'],
+      ['.github/workflows/python-release.yml', 'validate'],
+      ['.github/workflows/python-release.yml', 'publish-runtime'],
+      ['.github/workflows/python-release.yml', 'publish-sdk'],
+      ['.github/workflows/docs-pages.yml', 'build'],
+      ['.github/workflows/docs-pages.yml', 'deploy'],
+    ] as const
+
+    for (const [path, jobName] of guardedJobs) {
+      expect(workflowJob(loadWorkflow(path), jobName).if, `${path}:${jobName}`).toContain(officialRepositoryGuard)
+    }
   })
 })
 
@@ -260,7 +361,7 @@ describe('Python release workflows', () => {
     expect(dispatch.inputs.publish).toMatchObject({ type: 'boolean', default: false })
     expect(pullRequest).toEqual({ types: ['labeled'] })
     expect(build).toMatchObject({
-      if: "github.event_name == 'workflow_dispatch' || github.event.label.name == 'python-release-dry-run'",
+      if: `${officialRepositoryGuard} && (github.event_name == 'workflow_dispatch' || github.event.label.name == 'python-release-dry-run')`,
       uses: './.github/workflows/build-exe-for-python-sdk.yml',
       with: {
         targets: 'node24-linux-x64,node24-linux-arm64,node24-macos-arm64',
@@ -284,13 +385,13 @@ describe('Python release workflows', () => {
     expect(authorize.run).toContain('[ "$REPOSITORY" = "$PYPI_PUBLISHER_REPOSITORY" ]')
     expect(validateSteps).toContain('100000000')
     expect(publishRuntime).toMatchObject({
-      if: "github.event_name == 'workflow_dispatch' && inputs.publish",
+      if: `${officialRepositoryGuard} && github.event_name == 'workflow_dispatch' && inputs.publish`,
       needs: 'validate',
       environment: 'pypi-runtime',
       permissions: { contents: 'read', 'id-token': 'write' },
     })
     expect(publishSdk).toMatchObject({
-      if: "github.event_name == 'workflow_dispatch' && inputs.publish",
+      if: `${officialRepositoryGuard} && github.event_name == 'workflow_dispatch' && inputs.publish`,
       needs: ['validate', 'publish-runtime'],
       environment: 'pypi',
       permissions: { contents: 'read', 'id-token': 'write' },
@@ -430,6 +531,13 @@ function workflowJob(workflow: Record<string, unknown>, job: string): Record<str
     throw new TypeError(`workflow must define the ${job} job`)
   }
   return workflow.jobs[job]
+}
+
+function workflowJobEnv(job: Record<string, unknown>, name: string): string {
+  if (!isRecord(job.env) || typeof job.env[name] !== 'string') {
+    throw new TypeError(`workflow job must define string environment variable ${name}`)
+  }
+  return job.env[name]
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

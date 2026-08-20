@@ -1,6 +1,7 @@
 # Build and publish the @deepseek-ai/node-addon-landlock-run package family from the
 # harness source of record. Rehearsal and publication consume the same packed
-# tarballs; each native binary is built on its matching architecture.
+# tarballs; each native binary is built on its matching architecture. The entry
+# and publication jobs are restricted to the official repository.
 name: Landlock Run Release
 
 on:
@@ -28,6 +29,7 @@ defaults:
 jobs:
   matrix:
     name: Matrix
+    if: github.repository == 'deepseek-ai/deepseek-harness'
     runs-on: ubuntu-24.04
     outputs:
       prebuilds: ${{ steps.matrix.outputs.prebuilds }}
@@ -39,6 +41,7 @@ jobs:
 
   build-prebuilds:
     name: ${{ matrix.package }}
+    if: github.repository == 'deepseek-ai/deepseek-harness'
     needs: matrix
     runs-on: ${{ matrix.runner }}
     strategy:
@@ -81,6 +84,7 @@ jobs:
 
   pack:
     name: Pack npm tarballs
+    if: github.repository == 'deepseek-ai/deepseek-harness'
     needs: build-prebuilds
     runs-on: ubuntu-24.04
     steps:
@@ -139,7 +143,7 @@ jobs:
 
   publish:
     name: Publish to npm
-    if: inputs.publish
+    if: github.repository == 'deepseek-ai/deepseek-harness' && inputs.publish
     needs: pack
     runs-on: ubuntu-24.04
     environment: npm-publish

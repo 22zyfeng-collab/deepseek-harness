@@ -14,12 +14,17 @@
  * rows the user can still fill in by hand.
  */
 
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { DiscoveredModelView, IApiClient } from '@deepseek-ai/dsh-api-remotes/client'
 import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import { formatCapacity, parseCapacity } from './DeepSeekModelsEditor.tsx'
 import type { DeepSeekModelDraft } from './DeepSeekModelsEditor.tsx'
+import {
+  isReasoningEffortsDraft, reasoningEffortsForMode, reasoningLevelLabel, reasoningModeOf,
+  setReasoningWireValue, toggleReasoningLevel, validateReasoningEfforts,
+} from './reasoning.ts'
+import type { ReasoningEffortsDraft } from './reasoning.ts'
 import { messageOf } from './store.ts'
 import type { en } from './locales.ts'
 import styles from './ModelsSection.module.css'
@@ -32,6 +37,14 @@ import styles from './ModelsSection.module.css'
  */
 export type ModelDraft = DeepSeekModelDraft
 
+/** Custom selection and wire spellings remembered for one row while its card stays open. */
+interface ReasoningEditHistory {
+  /** Last active custom map, restored after a temporary mode switch. */
+  draft: ReasoningEffortsDraft
+  /** Last value of every level, including levels currently unchecked. */
+  wires: ReasoningEffortsDraft
+}
+
 /** A row's text field, or the empty string when unset or not a string. */
 function textOf(model: ModelDraft, key: string): string {
   const value = model[key]
@@ -42,37 +55,6 @@ function textOf(model: ModelDraft, key: string): string {
 function numberOf(model: ModelDraft, key: string): number | undefined {
   const value = model[key]
   return typeof value === 'number' ? value : undefined
-}
-
-/** pi-ai reasoning levels supported by custom model profiles. */
-const REASONING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
-type ReasoningLevel = typeof REASONING_LEVELS[number]
-
-/** The levels a model explicitly offers; an empty list means inherit. */
-function reasoningLevelsOf(model: ModelDraft): readonly ReasoningLevel[] {
-  const efforts = model['reasoningEfforts']
-  if (efforts === false) return ['off']
-  if (typeof efforts !== 'object' || efforts === null || Array.isArray(efforts)) return []
-  return REASONING_LEVELS.filter(level => Object.prototype.hasOwnProperty.call(efforts, level))
-}
-
-/** Convert checked levels to the adapter's wire-value map. */
-function reasoningEffortsOf(
-  levels: readonly ReasoningLevel[],
-  previous: unknown,
-): false | Record<string, string | null> | undefined {
-  if (levels.length === 0) return undefined
-  // pi-ai rejects a dict containing only off; false is its explicit
-  // non-reasoning form, and reasoningLevelsOf(false) round-trips to Off.
-  if (levels.length === 1 && levels[0] === 'off') return false
-  const previousEfforts = typeof previous === 'object' && previous !== null && !Array.isArray(previous)
-    ? previous as Record<string, unknown>
-    : {}
-  return Object.fromEntries(levels.map((level) => {
-    if (level === 'off') return [level, null]
-    const inherited = previousEfforts[level]
-    return [level, typeof inherited === 'string' && inherited.length > 0 ? inherited : level]
-  }))
 }
 
 /** What an interrogation needs, taken from the live form. */
@@ -105,6 +87,8 @@ export interface ModelListEditorProps {
   onReset?: () => void
   /** Endpoint facts for the fetch action. */
   probe: ProbeTarget
+  /** Ordered reasoning level ids read from the adapter's Settings schema. */
+  reasoningLevels: readonly string[]
   /**
    * Copy key naming why the fetch action is unavailable, or `undefined` when
    * it is. The card owns this because the key it would send is judged there:
@@ -191,6 +175,7 @@ function adopt(candidate: DiscoveredModelView): ModelDraft {
  */
 export function ModelListEditor(props: ModelListEditorProps): ReactNode {
   const { models, onChange, probe, api, t, disabled } = props
+  const reasoningGroup = useId()
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<string | undefined>(undefined)
   const [candidates, setCandidates] = useState<readonly DiscoveredModelView[] | undefined>(undefined)
@@ -205,6 +190,41 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
   // FIELD: a single buffer would be displaced by editing any other field, and
   // the abandoned one would render its stored NaN as the literal `NaN`.
   const [editing, setEditing] = useState<ReadonlyMap<string, string>>(new Map())
+  const [reasoningHistory, setReasoningHistory] = useState<ReadonlyMap<number, ReasoningEditHistory>>(new Map())
+
+  /** Remember the active map and every wire spelling seen during this edit. */
+  const rememberReasoning = (
+    index: number,
+    draft: ReasoningEffortsDraft,
+    previous: unknown = draft,
+  ): void => {
+    setReasoningHistory((current) => {
+      const next = new Map(current)
+      const known = current.get(index)?.wires ?? {}
+      next.set(index, {
+        draft: { ...draft },
+        wires: {
+          ...known,
+          ...isReasoningEffortsDraft(previous) ? previous : {},
+          ...draft,
+        },
+      })
+      return next
+    })
+  }
+
+  /** Schema order followed by any stored future ids, so an edit never hides data. */
+  const reasoningLevelsFor = (model: ModelDraft): string[] => {
+    const ordered = [...props.reasoningLevels]
+    const seen = new Set(ordered)
+    if (!isReasoningEffortsDraft(model['reasoningEfforts'])) return ordered
+    for (const level of Object.keys(model['reasoningEfforts'])) {
+      if (seen.has(level)) continue
+      seen.add(level)
+      ordered.push(level)
+    }
+    return ordered
+  }
 
   /** Buffer key for one capacity field; the row half moves when rows do. */
   const bufferKey = (index: number, field: CapacityField): string => `${String(index)}:${field}`
@@ -229,6 +249,19 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
       if (at === index) continue
       // Only the row number moves; the field half of the key is untouched.
       next.set(at > index ? key.replace(/^\d+/, String(at - 1)) : key, value)
+    }
+    return next
+  }
+
+  /** Drop one row's reasoning cache and shift the rows after it down. */
+  const reindexReasoningOnRemove = (
+    current: ReadonlyMap<number, ReasoningEditHistory>,
+    index: number,
+  ): Map<number, ReasoningEditHistory> => {
+    const next = new Map<number, ReasoningEditHistory>()
+    for (const [at, history] of current) {
+      if (at === index) continue
+      next.set(at > index ? at - 1 : at, history)
     }
     return next
   }
@@ -343,7 +376,10 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
               type="button"
               className={styles['linkButton']}
               disabled={disabled}
-              onClick={props.onReset}
+              onClick={() => {
+                setReasoningHistory(new Map())
+                props.onReset?.()
+              }}
             >
               {t('resetModels')}
             </button>
@@ -414,6 +450,7 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
                   return next
                 })
                 setEditing(current => reindexOnRemove(current, index))
+                setReasoningHistory(current => reindexReasoningOnRemove(current, index))
               }}
             >
               <IconTrash />
@@ -422,31 +459,129 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
           {expanded.has(index)
             ? (
               <div className={styles['modelAdvanced']}>
-                <fieldset className={styles['modelField']}>
-                  <legend className={styles['modelFieldLabel']}>{t('modelReasoning')}</legend>
-                  <div className={styles['reasoningOptions']} role="group" aria-label={`${t('modelReasoning')} ${index + 1}`}>
-                    {REASONING_LEVELS.map((level) => {
-                      const checked = reasoningLevelsOf(model).includes(level)
-                      return (
-                        <label className={styles['reasoningOption']} key={level}>
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            aria-label={t(`reasoning_${level}`)}
-                            disabled={disabled}
-                            onChange={(event) => {
-                              const current = reasoningLevelsOf(model)
-                              const next = event.target.checked ? [...current, level] : current.filter(candidate => candidate !== level)
-                              patch(index, { reasoningEfforts: reasoningEffortsOf(next, model['reasoningEfforts']) })
-                            }}
-                          />
-                          <span>{t(`reasoning_${level}` as keyof typeof en)}</span>
-                        </label>
-                      )
-                    })}
-                    {reasoningLevelsOf(model).length === 0 && <span className={styles['reasoningHint']}>{t('modelReasoningInherit')}</span>}
-                  </div>
-                </fieldset>
+                {props.reasoningLevels.length === 0
+                  ? null
+                  : (
+                    <fieldset className={styles['reasoningField']}>
+                      <legend className={styles['modelFieldLabel']}>{t('modelReasoning')}</legend>
+                      <div className={styles['reasoningModes']}>
+                        {([
+                          ['inherit', 'modelReasoningInherit'],
+                          ['disabled', 'modelReasoningDisabled'],
+                          ['custom', 'modelReasoningCustom'],
+                        ] as const).map(([mode, key]) => (
+                          <label className={styles['reasoningOption']} key={mode}>
+                            <input
+                              type="radio"
+                              name={`${reasoningGroup}-${String(index)}`}
+                              value={mode}
+                              checked={reasoningModeOf(model['reasoningEfforts']) === mode}
+                              disabled={disabled}
+                              onChange={() => {
+                                const previous = model['reasoningEfforts']
+                                if (isReasoningEffortsDraft(previous)) {
+                                  rememberReasoning(index, previous)
+                                }
+                                patch(index, {
+                                  reasoningEfforts: reasoningEffortsForMode(
+                                    mode,
+                                    previous,
+                                    reasoningHistory.get(index)?.draft,
+                                  ),
+                                })
+                              }}
+                            />
+                            <span>{t(key)}</span>
+                          </label>
+                        ))}
+                      </div>
+                      {reasoningModeOf(model['reasoningEfforts']) === 'custom'
+                        ? (
+                          <div className={styles['reasoningCustom']}>
+                            <div className={styles['reasoningLevels']} aria-label={`${t('modelReasoningLevels')} ${String(index + 1)}`}>
+                              {reasoningLevelsFor(model).map((level) => {
+                                const efforts = model['reasoningEfforts']
+                                const checked = isReasoningEffortsDraft(efforts)
+                                  && Object.prototype.hasOwnProperty.call(efforts, level)
+                                return (
+                                  <label className={styles['reasoningOption']} key={level}>
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      disabled={disabled}
+                                      onChange={(event) => {
+                                        const previous = model['reasoningEfforts']
+                                        const next = toggleReasoningLevel(
+                                          previous,
+                                          level,
+                                          event.target.checked,
+                                          reasoningHistory.get(index)?.wires[level],
+                                        )
+                                        rememberReasoning(index, next, previous)
+                                        patch(index, {
+                                          reasoningEfforts: next,
+                                        })
+                                      }}
+                                    />
+                                    <span>{reasoningLevelLabel(level, t)}</span>
+                                  </label>
+                                )
+                              })}
+                            </div>
+                            {validateReasoningEfforts([model]) === undefined
+                              ? null
+                              : (
+                                <p className={styles['reasoningError']} role="alert">
+                                  {t(validateReasoningEfforts([model])?.key
+                                    ?? 'modelReasoningNeedsThinkingLevel')}
+                                </p>
+                              )}
+                            {isReasoningEffortsDraft(model['reasoningEfforts'])
+                              && Object.keys(model['reasoningEfforts']).length > 0
+                              ? (
+                                <details className={styles['reasoningMapping']}>
+                                  <summary>{t('modelReasoningMapping')}</summary>
+                                  <div className={styles['reasoningMap']}>
+                                    {reasoningLevelsFor(model)
+                                      .filter(level => Object.prototype.hasOwnProperty.call(model['reasoningEfforts'], level))
+                                      .map((level) => {
+                                        const efforts = model['reasoningEfforts'] as Record<string, string | null>
+                                        const label = reasoningLevelLabel(level, t)
+                                        return (
+                                          <label className={styles['reasoningMapRow']} key={level}>
+                                            <code>{level}</code>
+                                            <input
+                                              className={styles['input']}
+                                              type="text"
+                                              value={efforts[level] ?? ''}
+                                              aria-label={`${label} ${t('modelReasoningApiValue')}`}
+                                              placeholder={level}
+                                              disabled={disabled}
+                                              onChange={(event) => {
+                                                const next = setReasoningWireValue(
+                                                  efforts,
+                                                  level,
+                                                  event.target.value,
+                                                )
+                                                rememberReasoning(index, next, efforts)
+                                                patch(index, {
+                                                  reasoningEfforts: next,
+                                                })
+                                              }}
+                                            />
+                                          </label>
+                                        )
+                                      })}
+                                  </div>
+                                  <p className={styles['reasoningHint']}>{t('modelReasoningMappingHint')}</p>
+                                </details>
+                              )
+                              : null}
+                          </div>
+                        )
+                        : null}
+                    </fieldset>
+                  )}
                 <label className={styles['modelField']}>
                   <span className={styles['modelFieldLabel']}>{t('modelContextWindow')}</span>
                   <input

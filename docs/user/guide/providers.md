@@ -28,7 +28,7 @@ The Provider ID is permanent because requests, saved sessions, model defaults, a
 
 Under **Model catalog**, choose **Fetch available models** to query the base URL and credential currently shown in the form. Selecting candidates updates the draft; the provider is not stored until you save. Catalog providers use their installed catalog without a network request.
 
-For a custom pi-ai model, expand its row and choose one or more reasoning levels. Leaving all levels unchecked uses the provider default; selecting only Off stores the non-reasoning form, and any other selection is stored on that model. The setting is per model, so models under one provider can expose different levels.
+For a custom pi-ai model, expand its row and choose **Inherit catalog**, **Non-reasoning model**, or **Custom levels**. The custom choices follow the adapter's current schema order; a newly supported level appears without a UI update. Each selected level initially sends its own name, and **API value mappings** lets a gateway use another spelling such as `max` → `ultra` or `off` → `none` without changing the selector's level id. A custom map needs at least one level besides Off, and a selected non-Off level cannot have an empty API value.
 
 ### Image input
 

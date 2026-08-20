@@ -1,5 +1,8 @@
 name: Deploy documentation
 
+# Documentation publication belongs to the official repository. Forks retain
+# doc-sync in keyless CI without requiring a configured GitHub Pages site.
+
 on:
   push:
     branches: [master]
@@ -32,6 +35,7 @@ env:
 
 jobs:
   build:
+    if: github.repository == 'deepseek-ai/deepseek-harness'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -64,6 +68,7 @@ jobs:
           path: website/.dist
 
   deploy:
+    if: github.repository == 'deepseek-ai/deepseek-harness'
     needs: build
     runs-on: ubuntu-latest
     permissions:

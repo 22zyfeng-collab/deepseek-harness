@@ -1,0 +1,127 @@
+name: Sync upstream master
+
+on:
+  schedule:
+    - cron: '37 19 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: upstream-sync-${{ github.repository }}
+  cancel-in-progress: false
+
+permissions: {}
+
+env:
+  FORK_REPOSITORY: 22zyfeng-collab/deepseek-harness
+  UPSTREAM_REPOSITORY: deepseek-ai/deepseek-harness
+  PERSONAL_BRANCH: personal
+  UPSTREAM_BRANCH: master
+
+jobs:
+  sync:
+    name: Fast-forward master and open personal PR
+    if: >-
+      github.repository == '22zyfeng-collab/deepseek-harness' &&
+      github.event.repository.default_branch == 'personal' &&
+      github.ref == 'refs/heads/personal'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Check out trusted personal branch
+        uses: actions/checkout@v6
+        with:
+          ref: personal
+          fetch-depth: 0
+
+      - name: Fast-forward fork master to upstream
+        id: sync
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          git remote add upstream "https://github.com/${UPSTREAM_REPOSITORY}.git"
+          git fetch --no-tags upstream \
+            "refs/heads/${UPSTREAM_BRANCH}:refs/upstream-sync/upstream-master"
+          git fetch --no-tags origin \
+            "refs/heads/${UPSTREAM_BRANCH}:refs/upstream-sync/origin-master"
+
+          upstream_sha="$(git rev-parse refs/upstream-sync/upstream-master)"
+          origin_sha="$(git rev-parse refs/upstream-sync/origin-master)"
+
+          if ! git merge-base --is-ancestor "$origin_sha" "$upstream_sha"; then
+            echo "::error::origin/master has diverged from upstream/master; refusing to rewrite it."
+            exit 1
+          fi
+
+          changed=false
+          if [[ "$origin_sha" != "$upstream_sha" ]]; then
+            git push origin "${upstream_sha}:refs/heads/${UPSTREAM_BRANCH}"
+            changed=true
+          fi
+
+          remote_sha="$(git ls-remote --exit-code origin "refs/heads/${UPSTREAM_BRANCH}" | cut -f1)"
+          if [[ "$remote_sha" != "$upstream_sha" ]]; then
+            echo "::error::origin/master is ${remote_sha}; expected upstream SHA ${upstream_sha}."
+            exit 1
+          fi
+
+          git fetch --no-tags origin \
+            "refs/heads/${PERSONAL_BRANCH}:refs/upstream-sync/personal"
+          personal_sha="$(git rev-parse refs/upstream-sync/personal)"
+          pending=true
+          if git merge-base --is-ancestor "$upstream_sha" "$personal_sha"; then
+            pending=false
+          fi
+
+          {
+            echo "changed=${changed}"
+            echo "pending=${pending}"
+            echo "upstream_sha=${upstream_sha}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Create or update master to personal pull request
+        if: steps.sync.outputs.pending == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_SHA: ${{ steps.sync.outputs.upstream_sha }}
+        run: |
+          set -euo pipefail
+
+          title="chore: merge upstream master into personal"
+          body_file="${RUNNER_TEMP}/upstream-sync-pr.md"
+          printf "Automated upstream synchronization for \`%s@%s\`.\n\nThe fork's \`%s\` branch was fast-forwarded to the exact upstream commit. This pull request intentionally requires CI and human approval; this workflow never merges or deploys it.\n" \
+            "$UPSTREAM_REPOSITORY" \
+            "$UPSTREAM_SHA" \
+            "$UPSTREAM_BRANCH" > "$body_file"
+
+          pr_number="$(gh pr list \
+            --repo "$FORK_REPOSITORY" \
+            --state open \
+            --base "$PERSONAL_BRANCH" \
+            --head "$UPSTREAM_BRANCH" \
+            --json number \
+            --jq '.[0].number // empty')"
+
+          if [[ -n "$pr_number" ]]; then
+            current_title="$(gh pr view "$pr_number" --repo "$FORK_REPOSITORY" --json title --jq .title)"
+            current_body="$(gh pr view "$pr_number" --repo "$FORK_REPOSITORY" --json body --jq .body)"
+            desired_body="$(cat "$body_file")"
+            if [[ "$current_title" != "$title" || "$current_body" != "$desired_body" ]]; then
+              gh pr edit "$pr_number" \
+                --repo "$FORK_REPOSITORY" \
+                --title "$title" \
+                --body-file "$body_file"
+            else
+              echo "Pull request #${pr_number} already describes ${UPSTREAM_SHA}."
+            fi
+          else
+            gh pr create \
+              --repo "$FORK_REPOSITORY" \
+              --base "$PERSONAL_BRANCH" \
+              --head "$UPSTREAM_BRANCH" \
+              --title "$title" \
+              --body-file "$body_file"
+          fi
