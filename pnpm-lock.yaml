@@ -417,7 +417,7 @@ importers:
   apps/web-runtime:
     dependencies:
       '@deepseek-ai/cosmokit':
-        specifier: workspace:^
+        specifier: link:../../vendor/cosmokit
         version: link:../../vendor/cosmokit
       '@deepseek-ai/cordis':
         specifier: workspace:^
