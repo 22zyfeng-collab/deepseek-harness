@@ -44,9 +44,9 @@ if ($reparse.Count -gt 0) {
 }
 
 $grantArgs = @(
-  "$($currentSid.Value):(OI)(CI)F",
-  'S-1-5-18:(OI)(CI)F',
-  'S-1-5-32-544:(OI)(CI)F'
+  "*$($currentSid.Value):(OI)(CI)F",
+  '*S-1-5-18:(OI)(CI)F',
+  '*S-1-5-32-544:(OI)(CI)F'
 )
 & icacls.exe $fullPath /inheritance:r /grant:r @grantArgs /T /C /Q | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "Failed to apply protected ACLs below $fullPath (icacls exit $LASTEXITCODE)" }
