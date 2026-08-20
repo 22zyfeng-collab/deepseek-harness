@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { Readable } from 'node:stream'
 import { parseArgs } from 'node:util'
 import {
@@ -35,7 +35,9 @@ const DEPLOY_SOURCE_NODE_MODULES = 'apps/web-runtime/node_modules'
 const FRONTEND_INDEX = 'node_modules/@deepseek-ai/dsh-web-frontend/dist/index.html'
 const PNPM_VERSION = '11.7.0'
 const PNPM_SPEC = `pnpm@${PNPM_VERSION}` as const
-const COREPACK_BIN = process.platform === 'win32' ? 'corepack.cmd' : 'corepack'
+const COREPACK_COMMAND = process.platform === 'win32'
+  ? [process.execPath, resolve(dirname(process.execPath), 'node_modules/corepack/dist/corepack.js')]
+  : ['corepack']
 const DEFAULT_WINDOWS_INSTALL_ROOT = 'D:\\apps\\deepseek-harness'
 const SMOKE_TIMEOUT_MS = 90_000
 
@@ -161,20 +163,18 @@ async function buildRuntime(options: CliOptions): Promise<void> {
     ? undefined
     : join(repoRoot, '.pnpm-store')
   const installArgs = ['install', '--frozen-lockfile', ...(storeDir === undefined ? [] : ['--store-dir', storeDir])]
-  await runInherited('install', [COREPACK_BIN, PNPM_SPEC, ...installArgs])
-  await runInherited('runtime closure', [
-    COREPACK_BIN,
-    PNPM_SPEC,
+  await runInherited('install', pnpmCommand(installArgs))
+  await runInherited('runtime closure', pnpmCommand([
     'exec',
     'tsx',
     'scripts/verify-runtime-closure.ts',
     '--manifest',
     DEPLOY_MANIFEST,
-  ])
+  ]))
   if (options.skipBuild) {
     console.log('personal-web-runtime: reusing existing build artifacts (--skip-build --development)')
   } else {
-    await runInherited('build', [COREPACK_BIN, PNPM_SPEC, 'run', 'build'])
+    await runInherited('build', pnpmCommand(['run', 'build']))
   }
   const existing = await installedPointerIfPresent(options.installRoot, source.personalCommit)
   if (existing !== undefined) {
@@ -189,9 +189,7 @@ async function buildRuntime(options: CliOptions): Promise<void> {
   await mkdir(join(options.installRoot, '.staging'), { recursive: true })
   await mkdir(join(options.installRoot, 'releases'), { recursive: true })
   try {
-    await runInherited('deploy', [
-      COREPACK_BIN,
-      PNPM_SPEC,
+    await runInherited('deploy', pnpmCommand([
       '--filter',
       DEPLOY_ROOT_NAME,
       'deploy',
@@ -203,7 +201,7 @@ async function buildRuntime(options: CliOptions): Promise<void> {
       '--config.link-workspace-packages=true',
       ...(storeDir === undefined ? [] : ['--store-dir', storeDir]),
       staging,
-    ])
+    ]))
     const restored = await restoreLegacyDeployHoists(staging, resolve(repoRoot, DEPLOY_SOURCE_NODE_MODULES))
     if (restored.length > 0) console.log(`personal-web-runtime: restored legacy deploy hoists: ${restored.join(', ')}`)
     await materializeRuntimeLinks(staging)
@@ -476,10 +474,16 @@ async function assertRemoteUrl(remote: 'origin' | 'upstream', expected: string):
 }
 
 async function assertPinnedPnpm(): Promise<void> {
-  const version = await capture(COREPACK_BIN, [PNPM_SPEC, '--version'])
+  const [executable, ...args] = pnpmCommand(['--version'])
+  if (executable === undefined) throw new Error('personal-web-runtime: Corepack command is empty')
+  const version = await capture(executable, args)
   if (version !== PNPM_VERSION) {
     throw new Error(`personal-web-runtime: expected ${PNPM_SPEC}, got pnpm ${version}`)
   }
+}
+
+function pnpmCommand(args: string[]): string[] {
+  return [...COREPACK_COMMAND, PNPM_SPEC, ...args]
 }
 
 function assertRuntimeEntrypoints(staging: string): void {
