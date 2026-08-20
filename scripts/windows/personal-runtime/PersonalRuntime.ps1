@@ -197,7 +197,6 @@ function Protect-PrivateDirectory([string]$Path, [switch]$Recursive) {
     )
     $acl.AddAccessRule($rule) | Out-Null
   }
-  $acl.SetOwner($currentSid)
   Set-Acl -LiteralPath $fullPath -AclObject $acl
 
   if ($Recursive) {

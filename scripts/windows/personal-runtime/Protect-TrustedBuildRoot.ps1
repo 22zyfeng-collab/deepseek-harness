@@ -34,7 +34,6 @@ foreach ($sid in $allowedSids) {
     [Security.AccessControl.AccessControlType]::Allow
   )) | Out-Null
 }
-$acl.SetOwner($currentSid)
 Set-Acl -LiteralPath $fullPath -AclObject $acl
 
 $reparse = @(Get-ChildItem -LiteralPath $fullPath -Force -Recurse -ErrorAction SilentlyContinue |
