@@ -248,6 +248,7 @@ async function delegateProductionBuild(options: CliOptions, expectedCommit: stri
     protectScript,
     '-Path',
     options.installRoot,
+    '-RootOnly',
   ], sourceRepoRoot)
   await mkdir(trustedRoot, { recursive: true })
   try {

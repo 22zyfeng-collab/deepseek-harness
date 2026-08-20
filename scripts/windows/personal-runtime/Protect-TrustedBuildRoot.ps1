@@ -2,7 +2,8 @@
 [CmdletBinding()]
 param(
   [Parameter(Mandatory = $true)]
-  [string]$Path
+  [string]$Path,
+  [switch]$RootOnly
 )
 
 Set-StrictMode -Version Latest
@@ -22,17 +23,31 @@ $allowedSids = @(
   [Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
 )
 
+$grantArgs = @(
+  "*$($currentSid.Value):(OI)(CI)F",
+  '*S-1-5-18:(OI)(CI)F',
+  '*S-1-5-32-544:(OI)(CI)F'
+)
+if ($RootOnly) {
+  & icacls.exe $fullPath /inheritance:r /grant:r @grantArgs /C /Q | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "Failed to apply protected root ACL: $fullPath (icacls exit $LASTEXITCODE)" }
+  $rootAcl = Get-Acl -LiteralPath $fullPath
+  foreach ($rule in @($rootAcl.Access)) {
+    $sid = $rule.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value
+    if ($sid -eq 'S-1-1-0' -or $sid -notin @($allowedSids | ForEach-Object { $_.Value }) -or $rule.AccessControlType -ne 'Allow') {
+      throw "Trusted build root has an unexpected ACL entry for ${sid}: $fullPath"
+    }
+  }
+  Write-Output "Hardened trusted build root: $fullPath"
+  return
+}
+
 $reparse = @(Get-ChildItem -LiteralPath $fullPath -Force -Recurse -ErrorAction SilentlyContinue |
   Where-Object { ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 })
 if ($reparse.Count -gt 0) {
   throw "Trusted build root contains a reparse point before build: $($reparse[0].FullName)"
 }
 
-$grantArgs = @(
-  "*$($currentSid.Value):(OI)(CI)F",
-  '*S-1-5-18:(OI)(CI)F',
-  '*S-1-5-32-544:(OI)(CI)F'
-)
 & icacls.exe $fullPath /inheritance:r /grant:r @grantArgs /T /C /Q | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "Failed to apply protected ACLs below $fullPath (icacls exit $LASTEXITCODE)" }
 
